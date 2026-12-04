@@ -12,6 +12,7 @@ from .constants import (
     PORTAINER_MONITOR_INTERVAL_SECONDS,
     PORTAINER_MONITOR_ENDPOINTS,
     PORTAINER_MONITOR_DOWN_CONFIRMATIONS,
+    PORTAINER_MONITOR_UP_CONFIRMATION_SECONDS,
     PORTAINER_MONITOR_SCOPE,
     PORTAINER_MONITOR_ONLY_SOURCE,
     BLUE_GREEN_NEVER_ALERT,
@@ -39,6 +40,8 @@ class PortainerMonitor(threading.Thread):
         self._running_counts: Dict[Tuple[int, str], int] = {}
         self._down_counts: Dict[Tuple[int, str], int] = {}
         self.down_confirmations = max(1, PORTAINER_MONITOR_DOWN_CONFIRMATIONS)
+        self.up_confirmation_seconds = PORTAINER_MONITOR_UP_CONFIRMATION_SECONDS
+        self._up_since: Dict[Tuple[int, str], float] = {}
         self._id_to_name: Dict[Tuple[int, str], str] = {}
         self._alerted_stopped: Dict[Tuple[int, str], float] = {}
         self.suppressor = ContainerSuppressor()
@@ -162,6 +165,11 @@ class PortainerMonitor(threading.Thread):
                     self._down_counts[key] = self._down_counts.get(key, 0) + 1
 
                 prev = self._prev_state.get((eid, cid))
+                if not running:
+                    self._up_since.pop(key, None)
+                elif prev is False:
+                    self._up_since.setdefault(key, time.time())
+
                 if prev is True and running is False:
                     if self._down_counts.get(key, 0) >= self.down_confirmations:
                         self._emit_down_alert(eid, entry)
@@ -170,19 +178,22 @@ class PortainerMonitor(threading.Thread):
                         if DEBUG_MODE:
                             rn = entry.get('Names', [''])[0].lstrip('/') if entry.get('Names') else (cid[:12])
                             print(f"[DEBUG] PortainerMonitor: queda não confirmada (eid={eid}, name={rn}, down_count={self._down_counts.get(key,0)}, ran_count={self._running_counts.get(key,0)})")
-                elif prev is False and running is True:
-                    if CONTAINER_SEND_RESOLVED_ALERTS and self._running_counts.get(key, 0) >= 1:
-                        self._emit_up_alert(eid, entry)
-                    else:
+
+                up_since = self._up_since.get(key)
+                if running and up_since is not None:
+                    stable_seconds = time.time() - up_since
+                    if stable_seconds >= self.up_confirmation_seconds:
                         if DEBUG_MODE:
-                            rn = entry.get('Names', [''])[0].lstrip('/') if entry.get('Names') else (cid[:12])
-                            reason = "RESOLVED alerts desabilitados" if not CONTAINER_SEND_RESOLVED_ALERTS else "recuperação não confirmada"
-                            print(f"[DEBUG] PortainerMonitor: {reason} (eid={eid}, name={rn}, run_count={self._running_counts.get(key,0)})")
+                            print(f"[DEBUG] PortainerMonitor: UP confirmado por {stable_seconds:.1f}s (eid={eid}, cid={cid[:12]})")
+                        self._emit_up_alert(eid, entry)
+                        self._up_since.pop(key, None)
 
 
             for (peid, pcid), was_running in list(self._prev_state.items()):
                 if peid != eid:
                     continue
+                if (peid, pcid) not in current:
+                    self._up_since.pop((peid, pcid), None)
                 if (peid, pcid) not in current and was_running is True:
                     old_name = self._id_to_name.get((peid, pcid), '')
                     if old_name and old_name.lower() in current_name_to_cid:
@@ -237,14 +248,6 @@ class PortainerMonitor(threading.Thread):
         from .suppression import extract_blue_green_base, find_active_sibling
         base_name, color = extract_blue_green_base(container_name) if container_name else (None, None)
         is_blue_green = base_name is not None and color is not None
-
-        if is_blue_green and BLUE_GREEN_NEVER_ALERT:
-            sibling_running, sibling_name = find_active_sibling(container_name, endpoint_id, portainer_client)
-            
-            if sibling_running:
-                if DEBUG_MODE:
-                    print(f"[DEBUG] PortainerMonitor UP: container blue/green '{container_name}' resolved suprimido - sibling '{sibling_name}' já estava ativo")
-                return
 
         alert_data = {
             'status': 'resolved',
@@ -308,13 +311,25 @@ class PortainerMonitor(threading.Thread):
             )
             if DEBUG_MODE:
                 print(f"[DEBUG] PortainerMonitor UP: suppression check key={key} state={current_state} send={should_send} reason={reason}")
-            if not should_send:
+            if not should_send and reason != 'reset_on_running':
                 if DEBUG_MODE:
                     print(f"[DEBUG] PortainerMonitor UP: alerta suprimido (reason={reason})")
+                return
+
+            if not CONTAINER_SEND_RESOLVED_ALERTS:
+                if DEBUG_MODE:
+                    print(f"[DEBUG] PortainerMonitor UP: supressão resetada; alertas RESOLVED desabilitados")
                 return
         except Exception as exc:
             if DEBUG_MODE:
                 print(f"[DEBUG] PortainerMonitor UP: erro na supressão por estado: {exc}")
+
+        if is_blue_green and BLUE_GREEN_NEVER_ALERT:
+            sibling_running, sibling_name = find_active_sibling(container_name, endpoint_id, portainer_client)
+            if sibling_running:
+                if DEBUG_MODE:
+                    print(f"[DEBUG] PortainerMonitor UP: container blue/green '{container_name}' resolved suprimido - sibling '{sibling_name}' já estava ativo")
+                return
 
         fp = build_alert_fingerprint('container', alert_data['labels'], enriched_info, alert_status='resolved')
         cname_norm = (container_name or '').strip().lower()

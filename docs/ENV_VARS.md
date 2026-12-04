@@ -81,6 +81,12 @@ Exemplos de containers detectados:
 - PORTAINER_STRICT_NAME_MATCH (default: false)
   - Se true, exige match de nome exato do container.
 
+## Alertas de recuperacao de containers
+
+- CONTAINER_SEND_RESOLVED_ALERTS (default: true)
+  - Envia ao Discord um alerta verde de recuperacao quando o Portainer detecta que um container voltou a running.
+  - Use false para desativar as notificacoes de recuperacao.
+
 ### Monitoramento Ativo (PortainerMonitor)
 
 - PORTAINER_ACTIVE_MONITOR (default: false)
@@ -90,6 +96,8 @@ Exemplos de containers detectados:
   - Filtro opcional (lista separada por vírgula) de endpoints por ID ou nome.
 - PORTAINER_MONITOR_DOWN_CONFIRMATIONS (default: 1)
   - Número de ciclos consecutivos não-running para confirmar a queda.
+- PORTAINER_MONITOR_UP_CONFIRMATION_SECONDS (default: 20)
+  - Tempo que o container precisa permanecer running antes do alerta de recuperação e do reset da supressão. Se cair antes, a contagem de recuperação recomeça.
 - PORTAINER_MONITOR_SCOPE (default: map)
   - 'map' para restringir aos endpoints do arquivo de mapa; 'all' para monitorar todos.
 
