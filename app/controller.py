@@ -14,6 +14,8 @@ from .enrichment import extract_real_ip_and_source, build_server_location
 from .detection import detect_alert_type, get_severity_level, get_severity_config, is_container_alert
 from .formatters import extract_container_info, format_container_alert
 from .portainer import portainer_client
+from .loki import fetch_log_lines
+from .constants import LOKI_FETCH_LOGS
 from .portainer_monitor import start_portainer_monitor
 from .services import send_discord_payload
 from .suppression import ContainerSuppressor, compute_state, build_container_key
@@ -215,6 +217,8 @@ def create_app():
             if DEBUG_MODE:
                 names = ", ".join(a.get('labels', {}).get('alertname', '?') for a in alerts)
                 print(f"[DEBUG] 📥 Loki: {len(alerts)} alerta(s) recebido(s): {names}")
+                for a in alerts:
+                    print(f"[DEBUG] Loki labels={json.dumps(a.get('labels', {}), ensure_ascii=False)[:800]} annotations={json.dumps(a.get('annotations', {}), ensure_ascii=False)[:1500]}")
 
             if not alerts:
                 return 'Nenhum alerta no payload', 400
@@ -249,11 +253,31 @@ def create_app():
                     "value": f"**Alert:** {alertname}\n**Severidade:** {sev['label']}\n**Status:** {status.upper()}",
                     "inline": True,
                 }]
-                extra = {k: v for k, v in labels.items() if k not in ('alertname', 'severity') and v}
+                extra = {k: v for k, v in labels.items() if k not in ('alertname', 'severity', 'grafana_folder', 'LOKI') and v}
                 if extra:
                     fields.append({
                         "name": "🏷️ Labels",
                         "value": "\n".join(f"**{k}:** `{v}`" for k, v in extra.items())[:1024],
+                        "inline": False,
+                    })
+                if is_firing and LOKI_FETCH_LOGS:
+                    log_lines = fetch_log_lines(labels, annotations)
+                    if log_lines:
+                        log_text = "\n".join(l[:300] for l in log_lines)
+                        fields.append({
+                            "name": "🧾 Trecho do log",
+                            "value": f"```\n{log_text[:980]}\n```",
+                            "inline": False,
+                        })
+
+                shown = {'description', 'summary', 'message'}
+                for k, v in annotations.items():
+                    if k in shown or not v:
+                        continue
+                    text = str(v)
+                    fields.append({
+                        "name": f"📝 {k}"[:256],
+                        "value": (f"```\n{text[:1000]}\n```" if len(text) > 40 or '\n' in text else text)[:1024],
                         "inline": False,
                     })
                 if alert.get('generatorURL'):

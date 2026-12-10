@@ -130,3 +130,12 @@ SEVERITY_LEVELS = {
     },
 
 }
+# ===== LOKI (busca do trecho do log nos alertas /alert_loki) =====
+LOKI_FETCH_LOGS = os.getenv("LOKI_FETCH_LOGS", "true").lower() == "true"
+LOKI_PORT = os.getenv("LOKI_PORT", "3100").strip()
+LOKI_SCHEME = os.getenv("LOKI_SCHEME", "http").strip()
+LOKI_LOG_FILTER = os.getenv("LOKI_LOG_FILTER", "error")
+LOKI_STREAM_LABELS = [s.strip() for s in os.getenv("LOKI_STREAM_LABELS", "container,container_name,job,filename,service_name,app,namespace,pod,host").split(",") if s.strip()]
+LOKI_LOOKBACK_SECONDS = int(os.getenv("LOKI_LOOKBACK_SECONDS", "600"))
+LOKI_MAX_LINES = int(os.getenv("LOKI_MAX_LINES", "5"))
+LOKI_TIMEOUT_SECONDS = int(os.getenv("LOKI_TIMEOUT_SECONDS", "3"))

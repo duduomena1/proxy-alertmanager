@@ -148,3 +148,21 @@ PORTAINER_MONITOR_SCOPE=map
 CONTAINER_DOWN_COLOR=16711680
 CONTAINER_UP_COLOR=65280
 ```
+
+## Loki (`POST /alert_loki`)
+
+Todas as variáveis são opcionais; sem elas valem os padrões abaixo. O endereço do Loki vem da
+label `instance` do alerta (`<instance>:<LOKI_PORT>`); sem `instance` o alerta é enviado sem o trecho do log.
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `LOKI_FETCH_LOGS` | `true` | Consulta o Loki e anexa o trecho do log ao card (somente alertas firing) |
+| `LOKI_PORT` | `3100` | Porta do Loki, concatenada ao host da label `instance` |
+| `LOKI_SCHEME` | `http` | `http` ou `https` |
+| `LOKI_LOG_FILTER` | `error` | Texto procurado nas linhas (literal, case-insensitive). Sobrescrito pela label/annotation `log_filter` do alerta |
+| `LOKI_STREAM_LABELS` | `container,container_name,job,filename,service_name,app,namespace,pod,host` | Labels do alerta usadas no seletor `{label="valor"}` |
+| `LOKI_LOOKBACK_SECONDS` | `600` | Janela de busca para trás |
+| `LOKI_MAX_LINES` | `5` | Máximo de linhas no card |
+| `LOKI_TIMEOUT_SECONDS` | `3` | Timeout da consulta (falhou = alerta sai sem o trecho) |
+
+Query gerada, por exemplo: `{container="app"} |~ \`(?i)error\``
