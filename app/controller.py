@@ -1,6 +1,7 @@
 from flask import Flask, request
 import os
 import json
+from datetime import datetime, timezone
 
 from .constants import ALERT_CONFIGS, APP_PORT, DEBUG_MODE, SEVERITY_LEVELS, ALERT_DEDUP_ENABLED, ALERT_COOLDOWN_SECONDS, ALERT_CACHE_MAX
 from .constants import CONTAINER_ALWAYS_NOTIFY_ALLOWLIST
@@ -32,7 +33,9 @@ def create_app():
         try:
             data = request.json
             if DEBUG_MODE:
-                print(f"[DEBUG] Received data: {data}")
+                _al = data.get('alerts', []) if isinstance(data, dict) else []
+                _desc = ", ".join(f"{a.get('labels', {}).get('alertname', '?')}[{a.get('status', '?')}]" for a in _al)
+                print(f"[DEBUG] 📥 Grafana: {len(_al)} alerta(s) recebido(s): {_desc}")
 
             if 'alerts' in data and len(data['alerts']) > 0:
                 return handle_grafana_alert(data)
@@ -194,6 +197,87 @@ def create_app():
         except Exception as e:
             if DEBUG_MODE:
                 print(f"[ERROR] Uptime Kuma alert error: {str(e)}")
+            return f'Error: {str(e)}', 500
+
+    @app.route('/alert_loki', methods=['POST'])
+    def alert_loki():
+        """Recebe alertas do Loki Ruler (Alertmanager API v2: lista de alertas)
+        ou no formato webhook ({"alerts": [...]})."""
+        try:
+            data = request.get_json(force=True, silent=True)
+            if isinstance(data, dict):
+                alerts = data.get('alerts') or []
+            elif isinstance(data, list):
+                alerts = data
+            else:
+                alerts = []
+
+            if DEBUG_MODE:
+                names = ", ".join(a.get('labels', {}).get('alertname', '?') for a in alerts)
+                print(f"[DEBUG] 📥 Loki: {len(alerts)} alerta(s) recebido(s): {names}")
+
+            if not alerts:
+                return 'Nenhum alerta no payload', 400
+
+            severity_map = {'critical': 'high', 'error': 'high', 'warning': 'medium', 'warn': 'medium'}
+            sent = 0
+            for alert in alerts:
+                labels = alert.get('labels', {}) or {}
+                annotations = alert.get('annotations', {}) or {}
+                alertname = labels.get('alertname', 'Alerta Loki')
+
+                status = (alert.get('status') or '').lower()
+                if not status:
+                    ends_at = alert.get('endsAt') or ''
+                    status = 'resolved' if ends_at and not ends_at.startswith('0001') and ends_at < datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S') else 'firing'
+                is_firing = status == 'firing'
+
+                level = severity_map.get(str(labels.get('severity', '')).lower(), 'low') if is_firing else 'resolved'
+                sev = get_severity_config(level, 'default')
+
+                if ALERT_DEDUP_ENABLED:
+                    stream = "|".join(f"{k}={labels[k]}" for k in sorted(labels) if k not in ('severity',))
+                    fp = f"loki|{stream}|{status}"
+                    if dedupe_cache.check_and_touch(fp):
+                        if DEBUG_MODE:
+                            print(f"[DEBUG] ⏭️ SUPRIMIDO (dedupe Loki): {alertname} fp={fp}")
+                        continue
+
+                description = (annotations.get('description') or annotations.get('summary') or annotations.get('message') or 'Sem descrição disponível')
+                fields = [{
+                    "name": "📊 Detalhes",
+                    "value": f"**Alert:** {alertname}\n**Severidade:** {sev['label']}\n**Status:** {status.upper()}",
+                    "inline": True,
+                }]
+                extra = {k: v for k, v in labels.items() if k not in ('alertname', 'severity') and v}
+                if extra:
+                    fields.append({
+                        "name": "🏷️ Labels",
+                        "value": "\n".join(f"**{k}:** `{v}`" for k, v in extra.items())[:1024],
+                        "inline": False,
+                    })
+                if alert.get('generatorURL'):
+                    fields.append({"name": "🔗 Link", "value": f"[Abrir no Loki/Grafana]({alert['generatorURL']})", "inline": False})
+
+                embed = {
+                    "title": f"📜 ALERTA DE LOG (LOKI) {sev['emoji']}",
+                    "color": sev['color'],
+                    "description": f"**Alerta:** {alertname[:512]}\n{str(description)[:3000]}",
+                    "fields": fields,
+                    "footer": {"text": f"Início: {format_timestamp(alert.get('startsAt', 'N/A'))}"},
+                }
+                if sev.get('gif'):
+                    embed["image"] = {"url": sev['gif']}
+
+                resp = send_discord_payload(embeds=[embed])
+                sent += 1
+                if DEBUG_MODE:
+                    print(f"[DEBUG] ✅ Loki enviado: {alertname} [{status}], status: {resp.status_code}")
+
+            return '', 200
+        except Exception as e:
+            if DEBUG_MODE:
+                print(f"[ERROR] Loki alert error: {str(e)}")
             return f'Error: {str(e)}', 500
 
     def enrich_alert_data(alert_data):
@@ -518,21 +602,18 @@ def create_app():
 
         for alert in processed_alerts:
             if ALERT_DEDUP_ENABLED and not alert.get('always_notify', False):
-                fp = build_alert_fingerprint(alert['type'], alert['labels'], alert['enriched'], alert_status=alert['status'])
-                if dedupe_cache.is_within_ttl(fp):
+                fp = build_alert_fingerprint(alert['type'], alert['labels'], alert['enriched'], alert_status=alert['status'], include_alertname=True)
+                if dedupe_cache.check_and_touch(fp):
                     if DEBUG_MODE:
-                        print(f"[DEBUG] DEDUPE: suprimindo alerta duplicado dentro do cooldown: {fp}")
+                        print(f"[DEBUG] ⏭️ SUPRIMIDO (dedupe): {alert['labels'].get('alertname', '?')} fp={fp}")
                     continue
-                dedupe_cache.touch(fp)
             payload_embeds = [alert["embed"]]
             if DEBUG_MODE:
-                print(f"[DEBUG] Sending {alert['type']} alert payload:")
-                print(f"[DEBUG] Content length: {len(alert['content'] or '')}")
-                print(f"[DEBUG] Payload: {json.dumps({'content': alert['content'], 'embeds': payload_embeds}, indent=2)[:500]}...")
+                print(f"[DEBUG] 📤 Enviando {alert['type']}: {alert['labels'].get('alertname', '?')} [{alert['status']}]")
 
             resp = send_discord_payload(content=alert["content"], embeds=payload_embeds)
             if DEBUG_MODE:
-                print(f"[DEBUG] Sent {alert['type']} alert, status: {resp.status_code}")
+                print(f"[DEBUG] ✅ Enviado {alert['labels'].get('alertname', '?')}, status: {resp.status_code}")
 
         return '', 200
 

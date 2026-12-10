@@ -186,16 +186,7 @@ class PortainerClient:
                 }
                 self._last_refresh = now
                 if DEBUG_MODE:
-                    def _ep_info(it: Dict) -> str:
-                        name = it.get('Name','?')
-                        eid = it.get('Id','?')
-                        pub = it.get('PublicURL') or ''
-                        url = it.get('URL') or ''
-                        extra = pub or url
-                        extra = f" -> {extra}" if extra else ""
-                        return f"{name}({eid}){extra}"
-                    summary = ", ".join([_ep_info(it) for it in data])
-                    print(f"[DEBUG] Portainer endpoints descobertos: {summary}")
+                    print(f"[DEBUG] Portainer: {len(data)} endpoints recebidos")
         except Exception as exc:
             if DEBUG_MODE:
                 print(f"[DEBUG] Falha ao atualizar cache de endpoints Portainer: {exc}")

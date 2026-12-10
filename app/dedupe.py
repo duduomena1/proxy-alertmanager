@@ -1,3 +1,4 @@
+import threading
 import time
 from typing import Dict, Optional
 
@@ -7,6 +8,7 @@ class TTLCache:
         self.ttl = ttl_seconds
         self.max_size = max_size
         self._store: Dict[str, float] = {}
+        self._lock = threading.Lock()
 
     def _evict_if_needed(self):
         now = time.time()
@@ -21,6 +23,14 @@ class TTLCache:
         self._store[key] = time.time()
         self._evict_if_needed()
 
+    def check_and_touch(self, key: str) -> bool:
+        """Atômico: retorna True se já está no cooldown (duplicado); senão registra e retorna False."""
+        with self._lock:
+            if self.is_within_ttl(key):
+                return True
+            self.touch(key)
+            return False
+
     def is_within_ttl(self, key: str) -> bool:
         ts = self._store.get(key)
         if ts is None:
@@ -28,7 +38,7 @@ class TTLCache:
         return (time.time() - ts) <= self.ttl
 
 
-def build_alert_fingerprint(alert_type: str, labels: dict, enriched_info: dict, alert_status: str | None = None) -> str:
+def build_alert_fingerprint(alert_type: str, labels: dict, enriched_info: dict, alert_status: str | None = None, include_alertname: bool = False) -> str:
     host = enriched_info.get('real_ip') or enriched_info.get('clean_host') or labels.get('instance')
     host = (host or '').split(':')[0]
     if alert_type == 'disk':
@@ -39,6 +49,8 @@ def build_alert_fingerprint(alert_type: str, labels: dict, enriched_info: dict, 
         parts = [alert_type, host, str(container)]
     else:
         parts = [alert_type, host]
+    if include_alertname and labels.get('alertname'):
+        parts.append(str(labels['alertname']))
     if alert_status:
         parts.append(alert_status.lower())
     return '|'.join([p for p in parts if p])

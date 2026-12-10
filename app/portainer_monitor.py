@@ -72,8 +72,6 @@ class PortainerMonitor(threading.Thread):
                 if DEBUG_MODE and mapped_val != endpoint_id:
                     print(f"[DEBUG] PortainerMonitor: nome '{endpoint_name}' está no mapa mas com ID diferente (map={mapped_val}, real={endpoint_id}). Considere atualizar config/portainer_endpoints.json.")
                 return True
-            if DEBUG_MODE:
-                print(f"[DEBUG] PortainerMonitor: ignorando endpoint fora do mapa (eid={endpoint_id}, name={endpoint_name})")
             return False
 
     def run(self):
@@ -93,22 +91,16 @@ class PortainerMonitor(threading.Thread):
             self._stop.wait(self.interval)
 
     def _loop_once(self):
-        if DEBUG_MODE:
-            print(f"[DEBUG] PortainerMonitor: iniciando ciclo _loop_once")
         endpoints = portainer_client.list_endpoints()
-        if DEBUG_MODE:
-            print(f"[DEBUG] PortainerMonitor: list_endpoints retornou {len(endpoints)} endpoints")
         for eid, meta in endpoints.items():
             name = meta.get('Name') or str(eid)
             if not self._should_monitor_endpoint(eid, name):
                 continue
 
             try:
-                if DEBUG_MODE:
-                    print(f"[DEBUG] PortainerMonitor: listando containers do endpoint {eid} ({name})")
                 all_containers = portainer_client.list_containers(eid, all=True)
                 if DEBUG_MODE:
-                    print(f"[DEBUG] PortainerMonitor: retornou {len(all_containers or [])} containers do endpoint {eid}")
+                    print(f"[DEBUG] Portainer: endpoint {eid} ({name}) -> {len(all_containers or [])} containers")
             except Exception as exc:
                 if DEBUG_MODE:
                     print(f"[DEBUG] PortainerMonitor falha ao listar containers endpoint {eid}: {exc}")
@@ -122,10 +114,6 @@ class PortainerMonitor(threading.Thread):
                 if not cid:
                     continue
                 if cid in seen_containers:
-                    if DEBUG_MODE:
-                        names = entry.get('Names') or []
-                        cname = names[0].lstrip('/') if names else cid[:12]
-                        print(f"[DEBUG] PortainerMonitor: container duplicado ignorado (eid={eid}, cid={cid[:12]}, name={cname})")
                     continue
                 seen_containers[cid] = entry
             
@@ -134,10 +122,6 @@ class PortainerMonitor(threading.Thread):
                 if not cid:
                     continue
                     
-                if DEBUG_MODE:
-                    names = entry.get('Names') or []
-                    debug_name = names[0].lstrip('/') if names else cid[:12]
-                    print(f"[DEBUG] PortainerMonitor: processando container (eid={eid}, cid={cid[:12]}, name={debug_name})")
                     
                 state = entry.get('State') or ''
                 status = entry.get('Status') or ''
@@ -335,11 +319,10 @@ class PortainerMonitor(threading.Thread):
         cname_norm = (container_name or '').strip().lower()
         always_notify = cname_norm in {n.strip().lower() for n in CONTAINER_ALWAYS_NOTIFY_ALLOWLIST}
         if ALERT_DEDUP_ENABLED and not always_notify:
-            if self.dedupe_cache.is_within_ttl(fp):
+            if self.dedupe_cache.check_and_touch(fp):
                 if DEBUG_MODE:
                     print(f"[DEBUG] PortainerMonitor UP: alerta suprimido por dedupe: {fp}")
                 return
-            self.dedupe_cache.touch(fp)
 
         content = format_container_alert(
             alert_data,
@@ -482,11 +465,10 @@ class PortainerMonitor(threading.Thread):
         cname_norm = (container_name or '').strip().lower()
         always_notify = cname_norm in {n.strip().lower() for n in CONTAINER_ALWAYS_NOTIFY_ALLOWLIST}
         if ALERT_DEDUP_ENABLED and not always_notify:
-            if self.dedupe_cache.is_within_ttl(fp):
+            if self.dedupe_cache.check_and_touch(fp):
                 if DEBUG_MODE:
                     print(f"[DEBUG] PortainerMonitor: alerta suprimido por dedupe: {fp}")
                 return
-            self.dedupe_cache.touch(fp)
 
         content = format_container_alert(
             alert_data,
