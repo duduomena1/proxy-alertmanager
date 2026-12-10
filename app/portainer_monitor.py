@@ -73,6 +73,7 @@ class PortainerMonitor(threading.Thread):
                     print(f"[DEBUG] PortainerMonitor: nome '{endpoint_name}' está no mapa mas com ID diferente (map={mapped_val}, real={endpoint_id}). Considere atualizar config/portainer_endpoints.json.")
                 return True
             return False
+        return True  # scope 'all': monitora todos os endpoints descobertos no Portainer
 
     def run(self):
         if DEBUG_MODE:

@@ -98,7 +98,7 @@ Exemplos de containers detectados:
   - Número de ciclos consecutivos não-running para confirmar a queda.
 - PORTAINER_MONITOR_UP_CONFIRMATION_SECONDS (default: 20)
   - Tempo que o container precisa permanecer running antes do alerta de recuperação e do reset da supressão. Se cair antes, a contagem de recuperação recomeça.
-- PORTAINER_MONITOR_SCOPE (default: map)
+- PORTAINER_MONITOR_SCOPE (default: all — descobre os endpoints via API do Portainer; "map" restringe aos do arquivo JSON)
   - 'map' para restringir aos endpoints do arquivo de mapa; 'all' para monitorar todos.
 
 Observação: o monitor ativo também respeita a supressão por estado e o allowlist de `paused`.

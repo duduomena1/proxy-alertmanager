@@ -184,12 +184,40 @@ class PortainerClient:
                     for item in data
                     if "Id" in item
                 }
+                self._endpoint_host_map = self._build_auto_host_map(data)
                 self._last_refresh = now
                 if DEBUG_MODE:
-                    print(f"[DEBUG] Portainer: {len(data)} endpoints recebidos")
+                    print(f"[DEBUG] Portainer: {len(data)} endpoints descobertos automaticamente")
         except Exception as exc:
             if DEBUG_MODE:
                 print(f"[DEBUG] Falha ao atualizar cache de endpoints Portainer: {exc}")
+
+    @staticmethod
+    def _host_from_url(url: Optional[str]) -> Optional[str]:
+        if not url:
+            return None
+        from urllib.parse import urlparse
+        try:
+            parsed = urlparse(url if '://' in url else f"tcp://{url}")
+            host = (parsed.hostname or '').strip().lower()
+        except Exception:
+            return None
+        if not host or host.startswith('/') or host in ('localhost', '127.0.0.1'):
+            return None
+        return host
+
+    def _build_auto_host_map(self, endpoints: List[Dict]) -> Dict[str, int]:
+        """host/IP descobertos (URL, PublicURL) -> endpoint id, a partir da API do Portainer."""
+        mapping: Dict[str, int] = {}
+        for item in endpoints:
+            eid = item.get("Id")
+            if eid is None:
+                continue
+            for field in ("PublicURL", "URL"):
+                host = self._host_from_url(item.get(field))
+                if host:
+                    mapping.setdefault(host, eid)
+        return mapping
 
     def list_endpoints(self) -> Dict[int, Dict]:
         """Retorna o cache de endpoints (Id->objeto). Atualiza se necessário."""
@@ -201,22 +229,6 @@ class PortainerClient:
         params = {'all': 1 if all else 0}
         resp = self._request("GET", f"/endpoints/{endpoint_id}/docker/containers/json", params=params)
         return resp.json() if resp.content else []
-
-    def get_host_for_endpoint(self, endpoint_id: int, prefer_ip: bool = True) -> Optional[str]:
-        """Retorna uma chave (host/IP) do mapa que aponte para o endpoint_id.
-        Se prefer_ip=True, tenta um IP primeiro; caso contrário, retorna a primeira chave encontrada.
-        """
-        if not self.endpoint_map:
-            return None
-        candidate_any = None
-        import re
-        for host, eid in self.endpoint_map.items():
-            if eid == endpoint_id:
-                if prefer_ip and re.match(r"^\d{1,3}(?:\.\d{1,3}){3}$", host):
-                    return host
-                if candidate_any is None:
-                    candidate_any = host
-        return candidate_any
 
     def resolve_endpoint(self, host: Optional[str]) -> Optional[int]:
         self._maybe_reload_endpoint_map()
@@ -245,6 +257,10 @@ class PortainerClient:
             short = cleaned.split('.')[0]
             if short in endpoint_name_map:
                 return endpoint_name_map[short]
+
+        host_map = getattr(self, "_endpoint_host_map", {})
+        if cleaned in host_map:
+            return host_map[cleaned]
 
         return None
 
@@ -437,20 +453,27 @@ class PortainerClient:
                     print(f"[DEBUG] Portainer endpoint_map recarregado ({len(self.endpoint_map)} chaves)")
 
     def get_host_for_endpoint(self, endpoint_id: int, prefer_ip: bool = True) -> Optional[str]:
-        """Retorna uma chave (host/IP) do mapa que aponte para o endpoint_id.
-        Se prefer_ip=True, tenta um IP primeiro; caso contrário, retorna a primeira chave encontrada.
-        """
-        if not self.endpoint_map:
-            return None
-        candidate_any = None
+        """Retorna host/IP do endpoint: primeiro do mapa manual, depois descoberto na API do Portainer."""
         import re
+        is_ip = lambda h: bool(re.match(r"^\d{1,3}(?:\.\d{1,3}){3}$", h))
+        candidate_any = None
         for host, eid in self.endpoint_map.items():
             if eid == endpoint_id:
-                if prefer_ip and re.match(r"^\d{1,3}(?:\.\d{1,3}){3}$", host):
+                if prefer_ip and is_ip(host):
                     return host
                 if candidate_any is None:
                     candidate_any = host
-        return candidate_any
+        if candidate_any:
+            return candidate_any
+        self._ensure_endpoints_cache()
+        discovered = [h for h, eid in getattr(self, "_endpoint_host_map", {}).items() if eid == endpoint_id]
+        for h in discovered:
+            if is_ip(h):
+                return h
+        if discovered:
+            return discovered[0]
+        meta = self._endpoints_cache.get(endpoint_id) or {}
+        return _normalize_name(meta.get("Name"))
 
     def get_ssh_user_for_endpoint(self, endpoint_id: int, prefer_ip: bool = True) -> Optional[str]:
         if not getattr(self, 'endpoint_meta', None):
