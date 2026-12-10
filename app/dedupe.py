@@ -31,6 +31,14 @@ class TTLCache:
             self.touch(key)
             return False
 
+    def clear(self, prefix: str | None = None) -> int:
+        """Remove entradas do cache (todas, ou só as que começam com prefix). Retorna quantas removeu."""
+        with self._lock:
+            keys = [k for k in self._store if prefix is None or k.startswith(prefix)]
+            for k in keys:
+                self._store.pop(k, None)
+            return len(keys)
+
     def is_within_ttl(self, key: str) -> bool:
         ts = self._store.get(key)
         if ts is None:

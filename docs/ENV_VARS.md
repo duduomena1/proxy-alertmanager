@@ -166,3 +166,16 @@ label `instance` do alerta (`<instance>:<LOKI_PORT>`); sem `instance` o alerta �
 | `LOKI_TIMEOUT_SECONDS` | `3` | Timeout da consulta (falhou = alerta sai sem o trecho) |
 
 Query gerada, por exemplo: `{container="app"} |~ \`(?i)error\``
+
+### Reset do dedupe do Loki
+
+`POST /dedupe/reset/loki` limpa apenas o cooldown dos alertas Loki (os demais tipos não são afetados).
+Resposta: `{"status":"ok","removed": N}`.
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `DEDUPE_RESET_TOKEN` | (vazio) | Opcional. Se definido, exige o header `X-Reset-Token` com este valor |
+
+```
+curl -X POST http://localhost:5001/dedupe/reset/loki -H "X-Reset-Token: <token>"
+```

@@ -201,6 +201,18 @@ def create_app():
                 print(f"[ERROR] Uptime Kuma alert error: {str(e)}")
             return f'Error: {str(e)}', 500
 
+    @app.route('/dedupe/reset/loki', methods=['POST'])
+    def reset_loki_dedupe():
+        """Limpa só o cooldown de dedupe dos alertas Loki (chaves 'loki|...').
+        Se DEDUPE_RESET_TOKEN estiver definido, exige o header X-Reset-Token."""
+        token = os.getenv('DEDUPE_RESET_TOKEN', '')
+        if token and request.headers.get('X-Reset-Token') != token:
+            return 'Unauthorized', 401
+        removed = dedupe_cache.clear(prefix='loki|')
+        if DEBUG_MODE:
+            print(f"[DEBUG] 🧹 Dedupe Loki resetado: {removed} entrada(s) removida(s)")
+        return {'status': 'ok', 'removed': removed}, 200
+
     @app.route('/alert_loki', methods=['POST'])
     def alert_loki():
         """Recebe alertas do Loki Ruler (Alertmanager API v2: lista de alertas)
